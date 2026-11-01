@@ -23,10 +23,24 @@ FORMAT_TST = FORMAT_DEV
 # 验收环境User acceptance testing：用于用户验收或展示新功能，很稳定，不应该有 bug 和脏数据，单独数据库
 FORMAT_UAT = FORMAT_TST
 # 预发环境Staging：正式上线前的少量灰度，极其稳定，不允许有 bug 和脏数据，与生产环境使用相同的数据库
-FORMAT_STG = '%(asctime)s [%(levelname)s]: %(message)s'
+FORMAT_STG = '[%(levelletter)s %(asctime)s]: %(message)s'
 # 生产环境Production：用于真实生产，极其稳定，不允许有 bug 和脏数据
 FORMAT_PRD = FORMAT_STG
 DEFAULT_LOG_FORMAT = FORMAT_DEV
+# 秒级时间戳，去掉默认的 ,毫秒 后缀
+LOG_DATEFMT = '%Y-%m-%d %H:%M:%S'
+
+
+class BriefFormatter(logging.Formatter):
+    """级别首字母 + 秒级时间戳：`[I 2026-10-25 20:50:48]: msg`。
+
+    自定义级别 CRT/ERR/WRN/INF/DBG/NTE 与标准级别 DEBUG/INFO/WARNING/ERROR/CRITICAL
+    的首字母刚好就是想要的单字母（C/E/W/I/D/N），不用另建映射表。
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        record.levelletter = (record.levelname or '?')[:1]
+        return super().format(record)
 
 CRT = 55
 ERR = 45
@@ -64,9 +78,9 @@ class Logger(logging.Logger):
     ):
         super().__init__(name, level)
         if format_string:
-            self.formatter = logging.Formatter(format_string)
+            self.formatter = BriefFormatter(format_string, datefmt=LOG_DATEFMT)
         else:
-            self.formatter = logging.Formatter(FORMAT_DEV)
+            self.formatter = BriefFormatter(FORMAT_DEV, datefmt=LOG_DATEFMT)
 
     def nte(self, msg: str, *args, **kwargs):
         self.log(NTE, msg, *args, **kwargs)
@@ -90,9 +104,10 @@ class Logger(logging.Logger):
         # 文件日志
         if not filename:
             filename = self.name + '.log'
-        if isinstance(filename, str):
-            filename = pathlib.Path(filename)
-            filename.parent.mkdir(parents=True, exist_ok=True)
+        # 先归一化再 mkdir：原实现只在 str 分支里 mkdir，传 pathlib.Path 时
+        # 父目录不存在会直接 FileNotFoundError（ss.py 传的就是 Path）。
+        filename = pathlib.Path(filename)
+        filename.parent.mkdir(parents=True, exist_ok=True)
         handler = logging.FileHandler(filename.absolute().__str__(), mode, encoding=encoding, *args, **kwargs)
         handler.setFormatter(self.formatter)
         self.addHandler(handler)
@@ -100,8 +115,8 @@ class Logger(logging.Logger):
     def set_handle_file_timed_rotating(
         self,
         filename: Union[pathlib.Path, str] = None,
-        when='D',
-        interval=7,
+        when='midnight',
+        interval=1,
         backupCount=53,
         encoding='utf-8',
         delay=False,
@@ -113,8 +128,8 @@ class Logger(logging.Logger):
 
         Args:
             filename (str): 输出日志文件名的前缀
-            when (str, optional): 间隔类型，支持S/M/H/D/W0-W6/MIDNIGHT. Defaults to 'D'.
-            interval (int, optional): 等待多少个单位when的时间后，Logger会自动重建文件. Defaults to 7.
+            when (str, optional): 间隔类型，支持S/M/H/D/W0-W6/MIDNIGHT. Defaults to 'midnight'（每天零点滚动一次）.
+            interval (int, optional): 等待多少个单位when的时间后，Logger会自动重建文件. Defaults to 1（按天）.
             backupCount (int, optional): 保留日志个数。默认的0是不会自动删除掉日志. Defaults to 0.
             encoding (str, optional): 日志文件编码. Defaults to 0.
 
@@ -124,9 +139,8 @@ class Logger(logging.Logger):
         # 文件日志
         if not filename:
             filename = self.name + '.log'
-        if isinstance(filename, str):
-            filename = pathlib.Path(filename)
-            filename.parent.mkdir(parents=True, exist_ok=True)
+        filename = pathlib.Path(filename)
+        filename.parent.mkdir(parents=True, exist_ok=True)
         handler = logging.handlers.TimedRotatingFileHandler(
             filename.absolute().__str__(), when, interval, backupCount, encoding, delay, utc, atTime, errors
         )
@@ -164,7 +178,7 @@ def new(name: str = DEFAULT_NAME, level: int = DEFAULT_LOG_LEVEL, format_string:
     if level:
         __G_LOG[name].set_lvl(level)
     if format_string:
-        __G_LOG[name].formatter = logging.Formatter(format_string)
+        __G_LOG[name].formatter = BriefFormatter(format_string, datefmt=LOG_DATEFMT)
     return __G_LOG[name]
 
 
@@ -174,7 +188,7 @@ warnings.filterwarnings('ignore')
 #   Adding certificate verification is strongly advised. See:
 #   https://urllib3.readthedocs.io/en/latest/advanced-usage.html#ssl-warnings InsecureRequestWarning,
 
-if __name__ == '__main__':
+if __name__ == '__main__':  # pragma: no cover  演示代码，引擎不执行
     logger = new(level=DEFAULT_LOG_LEVEL)
     logger.set_handle_console()
     logger.set_handle_file('{}_{}.log'.format(DEFAULT_NAME, datetime.datetime.now().strftime('%y%m')))

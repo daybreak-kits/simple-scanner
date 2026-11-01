@@ -130,8 +130,8 @@ class HttpClient(Session):
 
         kwargs = {
             'method': request.method,
-            'URL': request.url,
-            'DATA': request.body,
+            'url': request.url,
+            'data': getattr(request, 'body', None),
             'headers': request.headers,
             'hooks': request.hooks,
             'timeout': timeout or self.timeout,
@@ -139,7 +139,9 @@ class HttpClient(Session):
         }
         return self.rq(**kwargs)
 
-    def set_cookies(self, cookies: str | List | Dict | http.cookiejar.CookieJar, domain: str = '*'):
+    def set_cookies(self, cookies: str | List | Dict | http.cookiejar.CookieJar, domain: str = ''):
+        # domain 默认必须是空串而非 '*'：requests 的 cookie jar 不会把 '*' 域
+        # 的 cookie 发给任何主机（实测 jar 里有、请求头里没有）。
         if isinstance(cookies, Dict):
             for key in cookies:
                 self.cookies.set(key, cookies[key], domain=domain)
@@ -186,14 +188,16 @@ class HttpClient(Session):
         """
         try:
             return ssl.get_server_certificate((addr, port), *args, **kwargs)
-        except ssl.SSLError:
+        except (ssl.SSLError, OSError):
+            # 端口关闭抛 ConnectionRefusedError（OSError 子类），不能只捕 SSLError，
+            # 否则一个不可达目标会把扫描打断。
             return False
 
     def get_user_agent_random(self, user_agent_list: List[str] = DEFAULT_USER_AGENT):
         return random.choice(user_agent_list)
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':  # pragma: no cover  演示代码，引擎不执行
     cli = HttpClient()
 
     err, ret = cli.rq('https://why-are-there-so-many-domian-name-in-the-world.com/')

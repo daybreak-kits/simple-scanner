@@ -1,0 +1,23 @@
+[run]
+source = .
+omit =
+    tests/*
+    plugins/*
+    plugins_corpus/*
+    .venv/*
+concurrency = multiprocessing,thread,gevent
+parallel = true
+sigterm = true
+# mock 服务子进程只跑 tests/mock_servers.py（已被 omit），量不到数据是正常的；
+# pytest 父进程在纯端到端测试下也量不到。这两个警告是噪音，会淹没真正的告警。
+disable_warnings =
+    no-data-collected
+    module-not-imported
+
+[report]
+# 注意：不能排除 `if __name__ == '__main__':` —— ss.py 的全部主流程都在它下面，
+# 排掉会让 511 行的入口文件只统计到 30 行（模块级 + 两个函数）。
+exclude_lines =
+    pragma: no cover
+    raise NotImplementedError
+skip_covered = false

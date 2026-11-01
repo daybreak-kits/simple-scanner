@@ -70,7 +70,7 @@ class Language:
         return locale.getdefaultlocale()[0]
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':  # pragma: no cover  演示代码，引擎不执行
     '''language.yml
     hello world!:
     zh_CN: "\u4F60\u597D\u4E16\u754C\uFF01"

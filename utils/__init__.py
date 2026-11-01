@@ -2,7 +2,7 @@ import csv
 import pathlib
 from typing import Dict, List, Union
 
-from utils import language, net_echo, state
+from utils import language, state
 
 
 class PluginType(state.StateBase):
@@ -44,8 +44,6 @@ DEFAULT_USER_AGENT_MOB = [
 ]
 DEFAULT_USER_AGENT = DEFAULT_USER_AGENT_LNX + DEFAULT_USER_AGENT_MAC + DEFAULT_USER_AGENT_WIN
 
-NET_ECHO: net_echo.EchoServiceBase = None
-
 
 def save_csv(
     values: List[Union[Dict, List]],
@@ -55,7 +53,19 @@ def save_csv(
     errors='ignore',
     newline: str = '',
     column_limit: int = 22000,
+    fieldnames: Union[List[str], None] = None,
 ):
+    if not values:
+        # 审计 CORE-1 F7（2026-10-31）：空列表也要建文件并写出表头。
+        # 原实现 `if not values: return` 让「纯 SKIP」场景只落 *-skip.csv，缺主结果文件，
+        # 下游按固定文件名取证据会拿不到文件。空列表没有行可推列名，故由调用方通过
+        # fieldnames 显式提供（与其它状态文件列名一致）；未提供时写出仅含 BOM 的空文件，
+        # 文件仍存在且可被 csv 解析器读取（空行集）。
+        with open(filename, 'w', buffering, encoding, errors, newline) as _file:
+            if fieldnames:
+                writer = csv.DictWriter(_file, fieldnames=fieldnames, quoting=csv.QUOTE_STRINGS)
+                writer.writeheader()
+        return
     # CSV单个单元格字符数量限制为32767，考虑到引号会"转义，字符数量限制在 22000 以内，但是还是有可能超单元格字数限制，比如假设极端情况一大半的字符都是"
     with open(filename, 'w', buffering, encoding, errors, newline) as _file:
         if isinstance(values[0], List):

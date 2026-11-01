@@ -152,7 +152,13 @@ class Url:
             self.password = r_auth.group(2) or ''
             url = url[r_auth.end() :]
 
-        r_netloc = re.search(r'([\w-]{1,63}(?:\.[\w-]{1,63})+(?::(\d{1,5}))?)', url)
+        # 必须允许单标签主机名（localhost / 容器名 / 内网短名）：
+        # 原来要求「至少一个点」，导致 `localhost:8080` 解析出 host='' →
+        # 要么静默扫 0 个目标（漏报），要么直接 ValueError 崩掉（2026-10-31 审计 F1）。
+        # 但必须用 `^` 锚定：不锚定的话任意文本里的单词都会被当成主机名
+        # （`!!!not a url!!!` → host='not'），校验形同虚设。剥掉协议与认证后
+        # netloc 就在字符串开头，锚定是准确的。
+        r_netloc = re.search(r'^([\w-]{1,63}(?:\.[\w-]{1,63})*(?::(\d{1,5}))?)', url)
         if is_verify and not (r_prtcl or r_netloc):
             raise ValueError('incorrect url "{}", missing protocol or host.'.format(url))
 
@@ -263,6 +269,14 @@ class Url:
     def __hash__(self) -> int:
         return hash(self.get_full())
 
+    def __eq__(self, other) -> bool:
+        # 必须与 __hash__ 成对存在：只定义 __hash__ 时 Python 仍用身份比较，
+        # 导致「hash 相等但 == 为 False」，set()/dict 去重完全失效
+        # （ss.py 用 set() 收集目标 Url，同一目标重复出现会被扫两遍、CSV 出重复行）。
+        if not isinstance(other, Url):
+            return NotImplemented
+        return self.get_full() == other.get_full()
+
     def __lt__(self, other: Self) -> bool:
         return self.get_full() < other.get_full()
 
@@ -280,7 +294,47 @@ def new(*args, **kwargs) -> Url:
     return Url(*args, **kwargs)
 
 
-if __name__ == '__main__':
+def parse_target_ports(spec: str) -> tuple[str, list[int] | None]:
+    """拆分目标字符串中的 host 与端口部分，如 'host:80,443,8000-8100' -> ('host', [80, 443, 8000, ..., 8100])
+
+    Args:
+        spec (str): 目标字符串，host 可为 IP/域名/CIDR 字符串（本函数只拆分，CIDR 展开交给 network.Scanner.parse_address）
+
+    Returns:
+        tuple[str, list[int] | None]: (host, 端口列表)；无端口段时返回 (spec, None)
+
+    Raises:
+        ValueError: 端口非法时抛出，闭合校验 1<=start<=end<=65535
+    """
+    if ':' not in spec:
+        return spec, None
+    host, _, port_spec = spec.partition(':')
+
+    def check(text: str) -> int:
+        try:
+            port = int(text)
+        except ValueError:
+            raise ValueError('invalid port "{}" in target "{}"'.format(text, spec)) from None
+        if not 1 <= port <= 65535:
+            raise ValueError('port {} out of range 1-65535 in target "{}"'.format(port, spec))
+        return port
+
+    ports: list[int] = []
+    for item in port_spec.split(','):
+        bounds = item.split('-')
+        if len(bounds) == 1:
+            ports.append(check(bounds[0]))
+        elif len(bounds) == 2:
+            start, end = check(bounds[0]), check(bounds[1])
+            if start > end:
+                raise ValueError('port range {}-{} invalid in target "{}"'.format(start, end, spec))
+            ports.extend(range(start, end + 1))
+        else:
+            raise ValueError('invalid port item "{}" in target "{}"'.format(item, spec))
+    return host, ports
+
+
+if __name__ == '__main__':  # pragma: no cover  演示代码，引擎不执行
     assert (
         'protocol=, username=, password=, host=eg.cc, port=0, path=/, params={}, query={}, fragment='
         in Url.new_from_string('eg.cc', is_verify=False).details()

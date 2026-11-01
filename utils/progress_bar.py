@@ -37,8 +37,12 @@ def redirect_stdout(file=None):
         file = sys.stderr
     save_stdout = sys.stdout
     sys.stdout = DummyFile(file)
-    yield
-    sys.stdout = save_stdout
+    try:
+        yield
+    finally:
+        # 必须 finally：块内抛异常、或调用方提前 break 导致生成器被 close 时，
+        # 不恢复 sys.stdout 会让进程此后的所有 stdout 输出被 DummyFile 吞掉。
+        sys.stdout = save_stdout
 
 
 class ProgressBar:
@@ -85,7 +89,7 @@ def new(*args, **kwargs):
     return ProgressBar(*args, **kwargs)
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':  # pragma: no cover  演示代码，引擎不执行
     import time
 
     probar = ProgressBar()

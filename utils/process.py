@@ -33,10 +33,23 @@ class ProcessPool(concurrent.futures.ProcessPoolExecutor):
     def yield_result(self, timeout: float = None) -> Generator[Any, None, None]:
         """
         获取任务执行的返回值，并将任务从队列中移除。在调用本函数时，调用点会进入阻塞状态。
+
+        单个任务的异常不能拖垮整轮收集（2026-10-31 审计 F2）：
+        `Future.result()` 会把子进程里的异常重新抛出到这里，以前直接冒泡终止生成器，
+        已收到的结果全部丢弃、结果文件一个都不写（实测：一个不可 pickle 的返回值就足以触发）。
+        现在逐个吞掉并记一条 WARN —— 丢的是这一个任务的结论，不是整轮扫描。
         """
         self.jobs.reverse()
         while self.jobs:
-            yield self.jobs.pop().result(timeout)
+            job = self.jobs.pop()
+            try:
+                yield job.result(timeout)
+            except Exception as exc:
+                # 单个任务失败 → 警告并继续收下一个
+                import sys
+
+                print('[WARN] task result lost: {}: {}'.format(type(exc).__name__, exc),
+                      file=sys.stderr)
 
         self.jobs = []
 
@@ -68,7 +81,7 @@ def print_run_times(label=None):
 
 ######## CPU 密集型任务开始 ########
 @print_run_times('TEST_PERFORMANCE')
-def __test_performance_func(min: int = 500, max: int = 600):
+def __test_performance_func(min: int = 500, max: int = 600):  # pragma: no cover
     # print(os.getpid(), '__test_performance_func running...')
     result = 0
     for i in range(random.randint(min, max)):
@@ -80,7 +93,7 @@ def __test_performance_func(min: int = 500, max: int = 600):
 
 
 @print_run_times('TEST_RETURN')
-def __test_return_func(min: int = 500, max: int = 600):
+def __test_return_func(min: int = 500, max: int = 600):  # pragma: no cover
     result = 0
     for i in range(random.randint(min, max)):
         for j in range(random.randint(min, max)):
@@ -92,7 +105,7 @@ def __test_return_func(min: int = 500, max: int = 600):
 
 
 @print_run_times('TEST_RETURN_DICT')
-def __test_return_dict_func(min: int = 500, max: int = 600):
+def __test_return_dict_func(min: int = 500, max: int = 600):  # pragma: no cover
     result = {}
     for i in range(random.randint(min, max)):
         for j in range(random.randint(min, max)):
@@ -113,7 +126,7 @@ def __test_return_dict_func(min: int = 500, max: int = 600):
 ######## IO 密集型任务结束 ########
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':  # pragma: no cover  演示代码，引擎不执行
     print('__test_return_func 1 times')
     start_time = time.time()
     print('return:', __test_return_func(500, 550))

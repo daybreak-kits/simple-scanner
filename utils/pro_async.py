@@ -51,7 +51,7 @@ class AsyncPool(pool.Pool):
                 yield glet.get(block, timeout)
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':  # pragma: no cover  演示代码，引擎不执行
     import time
 
     def test_func(id=1):

@@ -54,7 +54,10 @@ class Server:
                     rec_data = client.recv(bufsize)
                     s_time = time.time()
                     ret += rec_data
-                    if len(rec_data) % bufsize != 0:
+                    # recv 返回 b'' = 对端已关闭。原条件只看 len % bufsize，
+                    # b'' 的 len 是 0、0 % bufsize == 0，于是不 break，且每次都刷新
+                    # s_time，造成死循环（2026-10-31 审计复现：timeout=3 挂满 25s）。
+                    if not rec_data or len(rec_data) % bufsize != 0:
                         break
                 except TimeoutError:
                     # 连接时间过长 TimeoutError 造成的错误
@@ -220,7 +223,7 @@ def new(*args, **kwargs):
     return Server(*args, **kwargs)
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':  # pragma: no cover  演示代码，引擎不执行
     pass
     # b''.decode()
     # ss = Server()
